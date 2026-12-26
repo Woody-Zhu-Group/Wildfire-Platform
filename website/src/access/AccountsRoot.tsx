@@ -1,3 +1,4 @@
+import { currentPath, sitePath } from "./site.ts"
 import { useCallback, useEffect, useRef, useState } from "react"
 import App from "../App.tsx"
 import { setCsrfToken, setSessionGuard } from "../api.ts"
@@ -27,7 +28,7 @@ const SESSION_ENDED = "Your session ended. Sign in again to continue."
  */
 export function AccountsRoot() {
   const [session, setSession] = useState<Session>({ state: "loading" })
-  const [path, setPath] = useState(location.pathname)
+  const [path, setPath] = useState(currentPath())
   const reading = useRef<Promise<void> | null>(null)
 
   // Concurrent panels can all see the same 401; read the account once.
@@ -46,7 +47,7 @@ export function AccountsRoot() {
   useEffect(() => { readAccount() }, [readAccount])
   useEffect(() => {
     setSessionGuard(status => { readAccount(status === 401 ? SESSION_ENDED : undefined) })
-    const back = () => setPath(location.pathname)
+    const back = () => setPath(currentPath())
     window.addEventListener("popstate", back)
     return () => { setSessionGuard(null); window.removeEventListener("popstate", back) }
   }, [readAccount])
@@ -55,8 +56,8 @@ export function AccountsRoot() {
   const route = session.state === "signed-in" || session.state === "anonymous" ? routeFor(path, me) : null
   useEffect(() => {
     // A new page drops the old fragment, which can hold an invitation token.
-    if (route && route.path !== location.pathname) {
-      history.replaceState(null, "", route.path)
+    if (route && route.path !== currentPath()) {
+      history.replaceState(null, "", sitePath(route.path))
       setPath(route.path)
     }
   }, [route?.path])
@@ -85,7 +86,7 @@ export function AccountsRoot() {
     } catch (error) {
       if (!(error instanceof AccountsError && error.status === 401)) throw error
     }
-    location.assign("/")
+    location.assign(sitePath("/"))
   }, [me])
   const submit = useCallback(async (draft: ApplicationDraft) => {
     try {
@@ -99,7 +100,7 @@ export function AccountsRoot() {
   const lost = useCallback((status: number) => { readAccount(status === 401 ? SESSION_ENDED : undefined) }, [readAccount])
   const accepted = useCallback(async () => {
     await readAccount()
-    history.replaceState(null, "", "/workspace")
+    history.replaceState(null, "", sitePath("/workspace"))
     setPath("/workspace")
   }, [readAccount])
 

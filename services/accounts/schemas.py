@@ -42,3 +42,12 @@ class Claim(Input):
 class UserPatch(Input):
     role: Literal["member", "admin"] | None = None
     status: Literal["active", "suspended"] | None = None
+
+
+class PagesLogin(Input):
+    return_to: str = Field(max_length=64)
+    invitation: str | None = Field(default=None, min_length=40, max_length=200)
+
+
+class PagesCallback(Input):
+    ticket: str = Field(min_length=40, max_length=8192)

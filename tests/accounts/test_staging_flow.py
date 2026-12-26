@@ -43,7 +43,8 @@ def base():
 @pytest.fixture(scope="module")
 def browser():
     with sync_api.sync_playwright() as playwright:
-        instance = playwright.chromium.launch()
+        engines = {"chromium": playwright.chromium, "webkit": playwright.webkit, "firefox": playwright.firefox}
+        instance = engines[os.getenv("ACCOUNTS_TEST_BROWSER", "chromium")].launch()
         yield instance
         instance.close()
 
@@ -367,3 +368,76 @@ def test_pending_account_moves_on_without_reload_and_invitation_opens_while_sign
     expect(quinn).to_have_url(f"{base}/workspace")
     for context in (ops_context, pat_context, quinn_context):
         context.close()
+
+
+def test_pages_cross_site(browser, base):
+    """Real static project path, cookies partitioned by a separate top-level site."""
+    if not os.getenv("ACCOUNTS_TEST_PAGES"):
+        pytest.skip("Start staging_harness.py with --pages for the two-site test")
+    site = "https://127.0.0.1:8444/Wildfire-Platform/"
+    admin_ctx, admin = person(browser, base)
+    member_ctx, member = person(browser, base)
+    guest_ctx, guest = person(browser, base)
+    captures = os.getenv("ACCOUNTS_TEST_SCREENSHOTS")
+
+    def capture(page, name):
+        if captures:
+            page.screenshot(animations="disabled", path=str(Path(captures) / f"{name}.png"))
+
+    def enter(page, email):
+        page.goto(site)
+        page.get_by_role("button", name="Sign in", exact=True).click()
+        capture(page, "sign-in")
+        page.get_by_role("button", name="Continue to sign in").click()
+        identity_page(page, email)
+        expect(page).to_have_url(site + "?view=access-status")
+        expect(page.get_by_label("Full name")).to_be_visible()
+
+    try:
+        enter(admin, "pages-admin@example.org")
+        assert admin.request.post("/dev-idp/bootstrap-admin", form={"email": "pages-admin@example.org"}).ok
+        admin.reload()
+        admin.get_by_role("link", name="Console").click()
+        expect(admin).to_have_url(site + "?view=admin")
+        enter(member, "pages-member@example.org")
+        member.get_by_label("Full name").fill("Pages Member")
+        member.get_by_label("Organization").fill("Example Lab")
+        member.get_by_label("How you plan to use the platform").fill("Testing access.")
+        member.get_by_role("button", name="Submit request").click()
+        expect(member.get_by_role("heading", name="Your request is under review")).to_be_visible()
+        capture(member, "pending")
+        admin.reload()
+        row = admin.get_by_role("listitem").filter(has_text="pages-member@example.org")
+        expect(row).to_contain_text("Testing access.")
+        capture(admin, "review")
+        row.get_by_role("button", name="Approve").click()
+        admin.get_by_role("dialog").get_by_role("button", name="Approve").click()
+        expect(admin.get_by_role("status")).to_contain_text("Approved pages-member@example.org")
+        assert mail_to(admin, "pages-member@example.org")[-1]["link"] == site + "?view=access-status"
+        with member.expect_response(lambda r: r.url.startswith(base + "/api/visualization/") and r.status == 200):
+            member.reload()
+        expect(member).to_have_url(site + "?view=workspace")
+        member.get_by_label("Ask a question").fill("How many CPUC ignitions in 2024?")
+        member.get_by_label("Ask a question").press("Enter")
+        expect(member.get_by_text("Staging agent: no model was called.", exact=False)).to_be_visible()
+        admin.get_by_role("tab", name="Invitations").click()
+        admin.get_by_label("Email address to invite").fill("pages-invite@example.org")
+        admin.get_by_role("button", name="Send invitation").click()
+        expect(admin.get_by_role("status")).to_contain_text("Invitation emailed")
+        link = mail_to(admin, "pages-invite@example.org")[-1]["link"]
+        assert link.startswith(site + "?view=invite#token=")
+        guest.goto(link)
+        identity_page(guest, "pages-invite@example.org")
+        expect(guest).to_have_url(site + "?view=workspace")
+        guest.get_by_role("button", name="Sign out").click()
+        expect(guest).to_have_url(site)
+        expect(guest.get_by_role("button", name="Sign in", exact=True)).to_be_visible()
+        admin.get_by_role("tab", name="Members").click()
+        admin.get_by_role("listitem").filter(has_text="pages-member@example.org").get_by_role("button", name="Suspend").click()
+        admin.get_by_role("dialog").get_by_role("button", name="Suspend").click()
+        expect(admin.get_by_role("listitem").filter(has_text="pages-member@example.org")).to_contain_text("Suspended")
+        member.reload()
+        expect(member.get_by_role("button", name="Sign in", exact=True)).to_be_visible()
+    finally:
+        for context in (admin_ctx, member_ctx, guest_ctx):
+            context.close()

@@ -1,3 +1,4 @@
+import { sitePath } from "./site.ts"
 import { useEffect, useRef, useState } from "react"
 import { AccessHeader } from "./AccessHeader.tsx"
 import { AccountsError, acceptInvitation, claimInvitation, type Me } from "./accountsApi.ts"
@@ -12,7 +13,7 @@ const ASK_AGAIN = "Ask an administrator to send a new invitation."
 /** Reads `#token=` from the address and removes it, so the token stays out of history. */
 function takeToken(): string | null {
   const token = new URLSearchParams(location.hash.slice(1)).get("token")
-  if (location.hash) history.replaceState(null, "", location.pathname)
+  if (location.hash) history.replaceState(null, "", sitePath("/invite"))
   return token
 }
 
@@ -63,7 +64,7 @@ export function InvitePage({ me, onAccepted, onSignOut }: { me: Me | null; onAcc
             : <>
               <h1 id="invite-title">{step.title}</h1>
               <p role="alert">{step.text}</p>
-              {step.workspace && <a className="access-primary access-card-action" href="/workspace">Open workspace<span aria-hidden="true">→</span></a>}
+              {step.workspace && <a className="access-primary access-card-action" href={sitePath("/workspace")}>Open workspace<span aria-hidden="true">→</span></a>}
               {step.signOut && <button type="button" className="quiet-button" onClick={() => { onSignOut().catch(() => undefined) }}>Sign out</button>}
             </>}
         </article>

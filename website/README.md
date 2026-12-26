@@ -28,7 +28,7 @@ setup, warehouse prerequisites and historical model limitations.
 | `src/data.ts`, `src/stats.ts`, `src/annual.ts`, `src/temporal.ts` | Record normalization, counts and time aggregation |
 | `src/RecordPanels.tsx` | Record tables and summary metrics |
 | `src/ExportActions.tsx`, `src/exports.ts` | CSV and chart PNG exports |
-| `src/access/` | Signed-in site for the accounts service (accounts build only): landing, sign-in dialog, request status, invitation, administrator console |
+| `src/access/` | Signed-in site for Pages and the same-origin accounts build: landing, sign-in dialog, request status, invitation, administrator console |
 | `src/OptimizationStudy.tsx`, `src/studyData.ts` | Planning study panels over the static optimization grid in `data/optimization_grid/` |
 | `src/AskHints.tsx`, `src/askHints.ts` | Example questions under the Ask box |
 | `src/StudyCitation.tsx`, `src/citation.ts` | The planning study citation in the page footer |
@@ -66,14 +66,22 @@ npm run dev
 
 Development URL: `http://127.0.0.1:8771/`.
 
-### Accounts build (not deployed)
+### Signed-in GitHub Pages
+
+See [Pages rollout](../deploy/PAGES_ACCOUNTS.md) before publishing.
+`npm run build:pages` writes a signed-in preview to `dist/pages/`.
+`npm run build` and the freshness check use `pages.json` for the tracked
+`docs/` build. The signed-in profile uses the AWS gateway for all API
+requests. The project root and `?view=admin` work without rewrite rules.
+Only the public project contact address goes into the static build.
+
+### Same-origin accounts build
 
 `npm run build:accounts` builds the site for one HTTPS origin behind the accounts
 gateway (`services/accounts/`, `deploy/nginx/`) into `website/dist/accounts/`
 (ignored by git). `.env.accounts` turns on `VITE_ACCOUNTS` and points every API
 at a same-origin path (`/api/data-query`, `/api/visualization`,
-`/api/risk-forecasting`, `/api/agent`). The GitHub Pages build (`npm run build`,
-`docs/`) contains none of this code and keeps the anonymous workspace.
+`/api/risk-forecasting`, `/api/agent`). The legacy anonymous profile remains available while staging.
 
 `src/access/AccountsRoot.tsx` reads `GET /api/auth/me` and picks the page
 (`src/access/accessRoute.ts`):

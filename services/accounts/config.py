@@ -46,6 +46,7 @@ class Settings:
     idle_seconds: int = 1800
     flow_seconds: int = 600
     invitation_seconds: int = 604800
+    pages_url: str = ""
 
     def __post_init__(self) -> None:
         if not self.database_url or len(self.secret) < 32 or not self.client_id:
@@ -55,6 +56,9 @@ class Settings:
                 raise ValueError(f"Accounts {name} must be a configured HTTPS URL")
         if urlsplit(self.public_origin).path not in ("", "/"):
             raise ValueError("Accounts public_origin must not contain a path")
+        if self.pages_url and (not https_url(self.pages_url) or not self.pages_url.endswith("/")
+                    or "\\" in self.pages_url or self.pages_origin == self.public_origin):
+            raise ValueError("ACCOUNTS_PAGES_URL must be a separate HTTPS site ending in /")
         if not self.oidc_domain and not (self.authorization_url and self.token_url):
             raise ValueError("Set ACCOUNTS_OIDC_DOMAIN (Cognito), or ACCOUNTS_OIDC_AUTHORIZATION_URL and ACCOUNTS_OIDC_TOKEN_URL")
         if self.oidc_domain and not https_url(self.oidc_domain):
@@ -72,6 +76,15 @@ class Settings:
         for name in ("session_seconds", "idle_seconds", "flow_seconds", "invitation_seconds"):
             if getattr(self, name) <= 0:
                 raise ValueError(f"Accounts {name} must be positive")
+
+    @property
+    def pages_origin(self) -> str:
+        return "https://" + urlsplit(self.pages_url).netloc if self.pages_url else ""
+
+    def site_link(self, path: str) -> str:
+        if self.pages_url:
+            return self.pages_url + "?view=" + path.lstrip("/")
+        return self.public_origin + path
 
     @property
     def callback_url(self) -> str:
@@ -102,6 +115,7 @@ class Settings:
             database_url=os.environ["ACCOUNTS_DATABASE_URL"],
             secret=os.environ["ACCOUNTS_SECRET"],
             public_origin=os.environ["ACCOUNTS_PUBLIC_ORIGIN"].rstrip("/"),
+            pages_url=optional("PAGES_URL"),
             issuer=os.environ["ACCOUNTS_OIDC_ISSUER"],
             client_id=os.environ["ACCOUNTS_OIDC_CLIENT_ID"],
             oidc_domain=optional("OIDC_DOMAIN").rstrip("/"),

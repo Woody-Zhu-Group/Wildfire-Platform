@@ -1,6 +1,7 @@
 // Browser client for the accounts service behind the gateway (services/accounts/app.py).
-// Same-origin requests carry the HttpOnly session cookie; every write also sends
+// Requests to the configured gateway carry the HttpOnly session cookie; every write also sends
 // the session's CSRF token, and the browser adds the Origin header the service checks.
+import { credentials, gateway, sitePath } from "./site.ts"
 import type { AccessApplication, AccountUser, ApplicationDraft } from "./accessFlow.ts"
 
 export interface Me {
@@ -25,7 +26,7 @@ const UNAVAILABLE = "Account services are temporarily unavailable. Please try ag
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   let response: Response
   try {
-    response = await fetch(path, { credentials: "same-origin", ...init, headers: { Accept: "application/json", ...init.headers } })
+    response = await fetch(gateway + path, { credentials, ...init, headers: { Accept: "application/json", ...init.headers } })
   } catch {
     throw new AccountsError(0, "network", UNAVAILABLE)
   }
@@ -50,12 +51,30 @@ const query = (params: Record<string, string | null | undefined>) => {
   return search ? "?" + search : ""
 }
 
+export const startPagesLogin = (return_to: string, invitation?: string) =>
+  request<{ login_url: string }>("/api/auth/pages/start", write(null, { return_to, invitation }))
+
+// Finish before mounting React. A one-use response must survive neither
+// StrictMode's second effect nor a back/forward navigation.
+export async function finishPagesLogin() {
+  if (!gateway || !location.hash.startsWith("#ticket=")) return
+  const ticket = location.hash.slice("#ticket=".length)
+  history.replaceState(null, "", sitePath("/"))
+  try {
+    const { destination } = await request<{ destination: string }>("/api/auth/pages/finish", write(null, { ticket }))
+    history.replaceState(null, "", sitePath(destination))
+  } catch (error) {
+    const code = error instanceof AccountsError ? error.code : "invalid_login_flow"
+    history.replaceState(null, "", sitePath("/sign-in-error") + "&code=" + encodeURIComponent(code))
+  }
+}
+
 /** Rejects with status 401 when nobody is signed in. */
 export const getMe = () => request<Me>("/api/auth/me")
 export const submitApplication = (csrf: string, draft: ApplicationDraft) =>
   request<{ id: string; status: string; created_at: string }>("/api/access-requests", write(csrf, draft))
 export const signOut = (csrf: string | null) => request<void>("/auth/logout", write(csrf))
-export const claimInvitation = (token: string) => request<{ login_url: string }>("/api/invitations/claim", write(null, { token }))
+export const claimInvitation = (token: string) => gateway ? startPagesLogin("/invite", token) : request<{ login_url: string }>("/api/invitations/claim", write(null, { token }))
 export const acceptInvitation = (csrf: string) => request<{ status: string }>("/api/invitations/accept", write(csrf))
 
 // Administrator API. Every route rechecks the active admin role on the server.

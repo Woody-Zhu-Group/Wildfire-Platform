@@ -1,12 +1,11 @@
 # Wildfire Platform
 
-This branch also contains an invitation/approval accounts foundation and the
-website's accounts build that uses it; neither is deployed, and the GitHub Pages
-site stays anonymous. See the [accounts service](services/accounts/README.md),
-[gateway rollout](deploy/nginx/ACCOUNTS_GATEWAY.md) and
-[CloudFront origin and deploy](deploy/cloudfront/README.md) before enabling routing,
-or the [sign-in-only deployment](deploy/SIGN_IN_ONLY.md) on one server outside
-AWS, which leaves the public API origin open.
+For the signed-in GitHub Pages site, see the [Pages rollout](deploy/PAGES_ACCOUNTS.md).
+GitHub serves the static frontend. The [AWS gateway](deploy/nginx/ACCOUNTS_GATEWAY.md)
+and [accounts service](services/accounts/README.md) enforce access. The tracked
+[publication setting](website/pages.json) selects the signed-in build. The
+[same-origin deployment](deploy/cloudfront/README.md) remains available during
+the transition.
 
 A wildfire research platform combining an interactive analysis website, a PostGIS event warehouse, modular FastAPI services, and a historical **cNHPP** (convolutional non-homogeneous Poisson process) ignition-risk model. The website supports recorded fire and outage exploration, weather playback, modeled risk and residual maps, regional and seasonal analysis, and result exports.
 

@@ -54,6 +54,7 @@ _spec.loader.exec_module(_headers)
 security_headers = _headers.security_headers
 
 ORIGIN = "https://localhost:8443"
+PAGES = "https://127.0.0.1:8444/Wildfire-Platform/"
 ISSUER = "https://dev-identity.invalid"
 PG_PORT = 55439
 PUBLIC_API = "https://d3t70p3if3twy3.cloudfront.net/api/"
@@ -77,14 +78,17 @@ class DevIdentity:
 class DevMailer:
     """Keeps messages for /dev-idp/mail instead of sending them; same text as mail.py."""
 
+    def __init__(self, settings):
+        self.settings = settings
+
     def invite(self, email: str, raw: str) -> None:
-        MAIL.append({"to": email, "kind": "invitation", "link": ORIGIN + "/invite#token=" + raw})
+        MAIL.append({"to": email, "kind": "invitation", "link": self.settings.site_link("/invite") + "#token=" + raw})
 
     def access_requested(self, email: str, event) -> None:
-        MAIL.append({"to": email, "kind": "access_requested", "applicant": event.email, "link": ORIGIN + "/admin"})
+        MAIL.append({"to": email, "kind": "access_requested", "applicant": event.email, "link": self.settings.site_link("/admin")})
 
     def review(self, email: str, status: str, note: str) -> None:
-        MAIL.append({"to": email, "kind": "review", "status": status, "note": note, "link": ORIGIN + "/access-status"})
+        MAIL.append({"to": email, "kind": "review", "status": status, "note": note, "link": self.settings.site_link("/access-status")})
 
 
 class Quiet(BaseHTTPRequestHandler):
@@ -195,14 +199,32 @@ def front_config(root: Path, site: Path) -> str:
         if old not in text:
             raise RuntimeError(f"deploy/nginx/accounts-site.conf no longer contains {old!r}; update the harness")
         text = text.replace(old, new)
-    development = f"    location /dev-idp/ {{ include {root}/security-headers.conf; proxy_pass http://127.0.0.1:18006; }}\n}}\n"
+    # The mock identity provider's form follows the redirect through the
+    # callback to Pages. Its policy is independent of the platform's CSP.
+    idp_headers = security_headers().replace("form-action 'self'", "form-action 'self' https://127.0.0.1:8444")
+    (root / "idp-headers.conf").write_text(idp_headers)
+    development = f"    location /dev-idp/ {{ include {root}/idp-headers.conf; proxy_pass http://127.0.0.1:18006; }}\n}}\n"
     return text.rstrip().removesuffix("}") + development
 
 
-def nginx_config(root: Path, site: Path) -> str:
+def nginx_config(root: Path, site: Path, pages: bool = False) -> str:
     source = Path(__file__).resolve().parents[2] / "deploy/nginx"
     for name in ("accounts-proxy.conf", "accounts-protected.conf"):
         (root / name).write_text((source / name).read_text(), encoding="utf-8")
+    static = ""
+    if pages:
+        cors = (source / "accounts-pages.conf").read_text().replace("https://woody-zhu-group.github.io", "https://127.0.0.1:8444")
+        (root / "accounts-pages.conf").write_text(cors)
+        static = f"""
+server {{
+    listen 127.0.0.1:8444 ssl;
+    ssl_certificate {root}/localhost.crt;
+    ssl_certificate_key {root}/localhost.key;
+    root {root}/pages;
+    access_log off;
+    location / {{ try_files $uri $uri/ =404; }}
+}}
+"""
     gateway = (source / "accounts-gateway.conf").read_text()
     gateway = gateway.replace("127.0.0.1:8080", "127.0.0.1:18080").replace("/etc/nginx/wildfire/", root.as_posix() + "/")
     for old, new in ((8000, 18000), (8001, 18001), (8002, 18002), (8004, 18004), (8005, 18005)):
@@ -210,12 +232,13 @@ def nginx_config(root: Path, site: Path) -> str:
     temp = "".join(f"{kind}_temp_path {root}/{kind};\n" for kind in ("client_body", "proxy", "fastcgi", "scgi", "uwsgi"))
     (root / "security-headers.conf").write_text(security_headers(), encoding="utf-8")
     types = "types { text/html html; text/css css; application/javascript js; application/json json; image/svg+xml svg; image/png png; font/woff2 woff2; }\n"
-    return f"pid {root}/nginx.pid;\nevents {{ worker_connections 256; }}\nhttp {{\n{types}default_type application/octet-stream;\n{temp}{gateway}\n{front_config(root, site)}\n}}\n"
+    return f"pid {root}/nginx.pid;\nevents {{ worker_connections 256; }}\nhttp {{\n{types}default_type application/octet-stream;\n{temp}{gateway}\n{static}{front_config(root, site)}\n}}\n"
 
 
 def start_postgres(root: Path, binaries: Path, environment: dict) -> str:
     share = binaries.parents[3] / "share/postgresql" / binaries.parent.name
-    subprocess.run([binaries / "initdb", "-D", root / "pg", "-L", share, "-U", "postgres", "-A", "trust", "--no-locale", "-E", "UTF8"],
+    share_args = ["-L", share] if share.is_dir() else []
+    subprocess.run([binaries / "initdb", "-D", root / "pg", *share_args, "-U", "postgres", "-A", "trust", "--no-locale", "-E", "UTF8"],
                    check=True, env=environment, stdout=subprocess.DEVNULL)
     subprocess.run([binaries / "pg_ctl", "-D", root / "pg", "-l", root / "postgres.log", "-w", "-o", f"-h 127.0.0.1 -p {PG_PORT} -k {root}", "start"],
                    check=True, env=environment, stdout=subprocess.DEVNULL)
@@ -235,6 +258,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--nginx", type=Path, required=True)
     parser.add_argument("--postgres-bin", type=Path, required=True)
+    parser.add_argument("--pages", type=Path, help="Local Pages build with PAGES_TEST_GATEWAY=https://localhost:8443")
     parser.add_argument("--site", type=Path, required=True)
     parser.add_argument("--directory", type=Path, required=True)
     parser.add_argument("--relay", choices=("public", "stub"), default="public",
@@ -248,6 +272,8 @@ def main():
     root.mkdir(parents=True)
     site = root / "site"
     shutil.copytree(args.site, site)
+    if args.pages:
+        shutil.copytree(args.pages, root / "pages/Wildfire-Platform")
     # Packages unpacked without installing keep their libraries beside the binaries.
     libraries = args.postgres_bin.resolve().parents[3] / "lib/x86_64-linux-gnu"
     environment = {**os.environ, "LD_LIBRARY_PATH": str(libraries)}
@@ -262,10 +288,10 @@ def main():
     try:
         database = start_postgres(root, args.postgres_bin.resolve(), environment)
         settings = Settings(database_url=database, secret="staging-only-" + token(), public_origin=ORIGIN, issuer=ISSUER,
-                            oidc_domain=ORIGIN + "/dev-idp", client_id="staging")
+                            oidc_domain=ORIGIN + "/dev-idp", client_id="staging", pages_url=PAGES if args.pages else "")
         store = Store(settings)
         DevIdentityPage.store = store
-        app = create_app(settings, store=store, identity=DevIdentity(settings), mailer=DevMailer())
+        app = create_app(settings, store=store, identity=DevIdentity(settings), mailer=DevMailer(settings))
         accounts = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=18005, log_level="warning"))
         Thread(target=accounts.run, daemon=True).start()
         PublicRelay.stub = args.relay == "stub"
@@ -273,7 +299,7 @@ def main():
         servers = [ThreadingHTTPServer(("127.0.0.1", port), handler) for port, handler in handlers.items()]
         for server in servers:
             Thread(target=server.serve_forever, daemon=True).start()
-        (root / "nginx.conf").write_text(nginx_config(root, site), encoding="utf-8")
+        (root / "nginx.conf").write_text(nginx_config(root, site, bool(args.pages)), encoding="utf-8")
         command = [str(args.nginx), "-e", str(root / "nginx-startup.log"), "-p", str(root), "-c", str(root / "nginx.conf"), "-g", "daemon off;"]
         subprocess.run([*command, "-t"], check=True, env=environment, stderr=subprocess.DEVNULL)
         nginx = subprocess.Popen(command, env=environment)

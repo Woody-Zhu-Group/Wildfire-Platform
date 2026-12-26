@@ -495,3 +495,41 @@ def test_flow_limit_lands_on_the_explanation_page(client):
     for _ in range(100):
         assert client.get("/auth/login", follow_redirects=False).headers["location"].startswith("https://login.test/")
     assert_sign_in_failed(client.get("/auth/login", follow_redirects=False), "flow_rate_limited")
+
+
+def test_pages_exchange_requires_exact_origin_browser_and_unused_flow(client, settings):
+    from dataclasses import replace
+
+    from services.accounts.app import PAGES_FLOW, PAGES_SESSION
+
+    site = "https://group.github.io/Project/"
+    origin = {"Origin": "https://group.github.io"}
+    start = "/api/auth/pages/start"
+    finish = "/api/auth/pages/finish"
+    body = {"return_to": "/admin"}
+    assert client.post(start, headers=origin, json=body).status_code == 403
+    client.app.state.settings = replace(settings, pages_url=site)
+    assert client.post(start, headers={"Origin": "https://other.github.io"}, json=body).status_code == 403
+    assert client.post(start, headers=origin, json={"return_to": "//elsewhere.test"}).status_code == 422
+    login = client.post(start, headers=origin, json=body)
+    state = parse_qs(urlsplit(login.json()["login_url"]).query)["state"][0]
+    browser = client.cookies[PAGES_FLOW]
+    redirect = client.get("/auth/callback", params={"state": state, "code": "person"}, follow_redirects=False)
+    assert redirect.headers["location"].startswith(site + "#ticket=")
+    assert "person" not in redirect.headers["location"]
+    ticket = {"ticket": redirect.headers["location"].split("#ticket=")[1]}
+    assert client.post(finish, json=ticket).status_code == 403
+    wrong = {**origin, "Cookie": PAGES_FLOW + "=wrong"}
+    assert client.post(finish, json=ticket, headers=wrong).status_code == 401
+    result = client.post(finish, json=ticket, headers=origin)
+    assert result.json() == {"destination": "/access-status"}
+    for flag in ("Secure", "HttpOnly", "SameSite=None", "Partitioned", "Path=/"):
+        assert flag in result.headers.get_list("set-cookie")[0]
+    assert client.cookies[PAGES_SESSION]
+    assert client.post(finish, json=ticket, headers={**origin, "Cookie": PAGES_FLOW + "=" + browser}).status_code == 401
+    assert client.get("/api/auth/me").status_code == 401
+    me = client.get("/api/auth/me", headers=origin).json()
+    assert me["user"]["email"] == "person@example.org"
+    assert client.post("/auth/logout", headers=origin).status_code == 403
+    assert client.post("/auth/logout", headers={**origin, "X-CSRF-Token": me["csrf_token"]}).status_code == 204
+    assert client.get("/api/auth/me", headers=origin).status_code == 401

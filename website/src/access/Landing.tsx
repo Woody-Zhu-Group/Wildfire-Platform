@@ -1,3 +1,4 @@
+import { contactEmail } from "./site.ts"
 import { useState } from "react"
 import { DATASETS, type DatasetId } from "../data.ts"
 import type { LoginReturnPath } from "./accessFlow.ts"
@@ -72,6 +73,7 @@ export function Landing({ returnTo = "/workspace", notice }: { returnTo?: LoginR
       </main>
       <footer className="landing-footer">
         <span>Access is by invitation or approved request.</span>
+        {contactEmail && <a className="text-button" href={`mailto:${contactEmail}`}>Contact us</a>}
         <button type="button" className="text-button" onClick={() => setDialog({ tab: "request" })}>Request access</button>
       </footer>
       {dialog && <AccessDialog initialTab={dialog.tab} notice={dialog.notice} signInReturn={returnTo} onClose={() => setDialog(null)} />}
