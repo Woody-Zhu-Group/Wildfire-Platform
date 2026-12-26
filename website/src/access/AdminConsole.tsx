@@ -1,3 +1,4 @@
+import { sitePath } from "./site.ts"
 import { useCallback, useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react"
 import { AccessHeader } from "./AccessHeader.tsx"
 import { formatDay } from "./accessFlow.ts"
@@ -65,7 +66,7 @@ export function AdminConsole({ me, onSignOut, onSessionLost }: {
     <div className="access-page">
       <AccessHeader>
         <span className="access-account" title={me.user.email}>{me.user.email}</span>
-        <a className="access-text-button console-header-link" href="/workspace">Workspace</a>
+        <a className="access-text-button console-header-link" href={sitePath("/workspace")}>Workspace</a>
         <button type="button" className="access-text-button" onClick={() => { onSignOut().catch(error => setNotice({ tone: "problem", text: String(error?.message ?? error) })) }}>Sign out</button>
       </AccessHeader>
       <main className="console">

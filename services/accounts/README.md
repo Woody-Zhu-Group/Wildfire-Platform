@@ -1,15 +1,14 @@
 # Accounts access foundation
 
-This branch adds an independent FastAPI accounts service on loopback port 8005.
-The website's accounts build (`npm run build:accounts`, `website/src/access/`)
-is its frontend, including the administrator console at `/admin`; neither it nor
-the gateway has been deployed, and the GitHub Pages site stays anonymous.
+The accounts service runs on loopback port 8005. For the split deployment see
+[GitHub Pages and the AWS gateway](../../deploy/PAGES_ACCOUNTS.md).
+The website's same-origin build remains available for the transition.
 An OpenID Connect provider handles passwords/MFA: Cognito in the AWS layout, or
 any standard provider; application membership, invitations, approval,
 sessions and audit history live in PostgreSQL's `app` schema.
 Jev and the existing business services are unchanged.
 
-Two layouts use it. The AWS layout puts the gateway in front of the business
+Other supported layouts include the following. The AWS layout puts the gateway in front of the business
 services on the backend host (`deploy/nginx/ACCOUNTS_GATEWAY.md`,
 `deploy/cloudfront/README.md`). The sign-in-only layout runs the site, this
 service and the gateway on one server outside AWS and relays admitted requests
@@ -93,8 +92,11 @@ Identity is keyed by issuer + subject. Email matches do not automatically merge
 users. New identities are pending unless already assigned membership.
 
 The browser receives only random opaque session IDs. PostgreSQL stores their
-SHA-256 digests. Cookies use `__Host-`, Secure, HttpOnly, SameSite=Lax and
-Path=/ with no Domain. Sessions expire after 12 hours or 30 idle minutes.
+SHA-256 digests. Same-origin cookies use `__Host-`, Secure, HttpOnly, SameSite=Lax and
+Path=/ with no Domain. When `ACCOUNTS_PAGES_URL` is set, the exact Pages
+origin uses separate partitioned cookies with SameSite=None. The service
+keeps the existing gateway callback URL and verifies the original browser
+flow on the Pages finish request. Sessions expire after 12 hours or 30 idle minutes.
 Successful login revokes the previous browser session. Login/PKCE payloads are
 Fernet-encrypted with a purpose-derived server key and expire after ten minutes.
 
@@ -138,7 +140,7 @@ about it and how. Today every observer sends mail, through SES or SMTP
 
 | Event | Published by | Observer |
 |---|---|---|
-| `AccessRequested` | `POST /api/access-requests`, after the response | Mails every active administrator: who asked, organization, intended use, a link to `/admin` |
+| `AccessRequested` | `POST /api/access-requests`, after the response | Mails active administrators individually with the application and console link |
 | `AccessReviewed` | A decision and `/notify` | Mails the applicant the result and the public note |
 | `InvitationIssued` | Creating and resending an invitation | Mails the invitee the link with the token |
 
@@ -169,6 +171,8 @@ the person to contact an administrator.
 |---|---|---|
 | GET | /auth/login | Public, bounded return path |
 | GET | /auth/callback | Browser-bound state |
+| POST | /api/auth/pages/start | Configured Pages origin, bounded return path, optional invitation |
+| POST | /api/auth/pages/finish | Configured Pages origin, sealed response, one-use browser flow |
 | GET | /api/auth/me | Valid session, including pending |
 | POST | /auth/logout | Exact Origin, CSRF when cookie exists |
 | POST | /api/access-requests | Verified pending user, CSRF |

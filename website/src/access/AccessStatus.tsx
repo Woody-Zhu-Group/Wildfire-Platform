@@ -1,3 +1,4 @@
+import { contactEmail, sitePath } from "./site.ts"
 import { useId, useRef, useState, type FormEvent } from "react"
 import {
   APPLICATION_FIELDS,
@@ -44,6 +45,7 @@ export function AccessStatus({ user, application, onSubmit, onSignOut }: {
     <div className="access-page">
       <AccessHeader>
         <span className="access-account" title={user.email}>{user.email}</span>
+        {contactEmail && <a className="access-text-button" href={`mailto:${contactEmail}`}>Contact</a>}
         <button type="button" className="access-text-button" onClick={onSignOut}>Sign out</button>
       </AccessHeader>
       <main className="access-status">
@@ -72,7 +74,7 @@ export function AccessStatus({ user, application, onSubmit, onSignOut }: {
           {stage === "active" && <>
             <h1 id="access-status-title">Access approved</h1>
             <p>Your workspace is ready.</p>
-            <a className="access-primary access-card-action" href="/workspace">Open workspace<span aria-hidden="true">→</span></a>
+            <a className="access-primary access-card-action" href={sitePath("/workspace")}>Open workspace<span aria-hidden="true">→</span></a>
           </>}
           {stage === "suspended" && <>
             <h1 id="access-status-title">This account is suspended</h1>

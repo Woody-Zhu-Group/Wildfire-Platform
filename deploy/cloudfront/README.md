@@ -1,5 +1,8 @@
 # Accounts origin on CloudFront
 
+> For the existing GitHub Pages URL, follow [Pages rollout](../PAGES_ACCOUNTS.md).
+> The same-origin cutover and redirect below are a separate deployment option.
+
 Templates and workflows for serving the signed-in website (the website's
 accounts build) and the accounts gateway from one HTTPS origin. Nothing here
 changes the live distribution or the GitHub Pages site until an operator applies

@@ -1,3 +1,5 @@
+import { gateway } from "./site.ts"
+import { startPagesLogin } from "./accountsApi.ts"
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type MouseEvent } from "react"
 import { loginUrl, type LoginReturnPath } from "./accessFlow.ts"
 import "./access.css"
@@ -25,6 +27,7 @@ export function AccessDialog({ initialTab, notice, signInReturn = "/workspace", 
   initialTab: AccessTab; notice?: string; signInReturn?: LoginReturnPath; onClose: () => void
 }) {
   const [tab, setTab] = useState(initialTab)
+  const [problem, setProblem] = useState("")
   const [leaving, setLeaving] = useState(false)
   const dialog = useRef<HTMLDialogElement>(null)
   const tabs = useRef<Partial<Record<AccessTab, HTMLButtonElement | null>>>({})
@@ -63,8 +66,22 @@ export function AccessDialog({ initialTab, notice, signInReturn = "/workspace", 
     if (leaving) event.preventDefault()
     else setLeaving(true)
   }
-  const continueLink = (href: string, label: string) => (
-    <a className="access-primary" href={href} onClick={leave} aria-disabled={leaving || undefined}>
+  async function begin(path: LoginReturnPath) {
+    setLeaving(true)
+    try {
+      const { login_url } = await startPagesLogin(path)
+      location.assign(login_url)
+    } catch (error) {
+      setProblem(error instanceof Error ? error.message : "Sign-in failed. Please try again.")
+      setLeaving(false)
+    }
+  }
+  const continueLink = (path: LoginReturnPath, label: string) => gateway ? (
+    <button className="access-primary" type="button" disabled={leaving} onClick={() => begin(path)}>
+      {leaving ? "Opening sign-in…" : <>{label}<span aria-hidden="true">→</span></>}
+    </button>
+  ) : (
+    <a className="access-primary" href={loginUrl(path)} onClick={leave} aria-disabled={leaving || undefined}>
       {leaving ? "Opening sign-in…" : <>{label}<span aria-hidden="true">→</span></>}
     </a>
   )
@@ -77,6 +94,7 @@ export function AccessDialog({ initialTab, notice, signInReturn = "/workspace", 
           <div className="site-brand">Wildfire <span>Analysis workspace</span></div>
           <button type="button" aria-label="Close" onClick={onClose}>×</button>
         </header>
+        {problem && <p className="access-dialog-notice" role="alert">{problem}</p>}
         {notice && <p className="access-dialog-notice" role="status">{notice}</p>}
         <div className="measure-switch access-tabs" role="tablist" aria-label="Account access">
           {TABS.map(item => (
@@ -92,7 +110,7 @@ export function AccessDialog({ initialTab, notice, signInReturn = "/workspace", 
               <h2>Welcome back</h2>
               <p>Continue on the secure sign-in page, then return to your workspace.</p>
             </div>
-            {continueLink(loginUrl(signInReturn), "Continue to sign in")}
+            {continueLink(signInReturn, "Continue to sign in")}
             <p className="access-dialog-note">Invited by email? Open the link in your invitation.</p>
           </section>
         ) : (
@@ -100,7 +118,7 @@ export function AccessDialog({ initialTab, notice, signInReturn = "/workspace", 
             <ol className="access-steps access-panel-copy">
               {STEPS.map(step => <li key={step.title}><strong>{step.title}</strong><span>{step.detail}</span></li>)}
             </ol>
-            {continueLink(loginUrl("/access-status"), "Create an account")}
+            {continueLink("/access-status", "Create an account")}
             <p className="access-dialog-note">
               Already have an account? <button type="button" className="text-button" onClick={() => select("sign-in", true)}>Sign in</button>
             </p>

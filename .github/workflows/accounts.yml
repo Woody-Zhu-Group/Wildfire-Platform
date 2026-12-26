@@ -128,8 +128,11 @@ jobs:
           cat "$RUNNER_TEMP/gateway-relay.log" "$RUNNER_TEMP/gateway-relay/relay.log" 2>/dev/null || true
 
   staging-flow:
-    name: Signed-in website in a browser
+    name: Signed-in website in a browser (${{ matrix.site }})
     runs-on: ubuntu-24.04
+    strategy:
+      matrix:
+        site: [accounts, pages]
     timeout-minutes: 25
     env:
       # The harness imports services.accounts from the checkout.
@@ -146,6 +149,12 @@ jobs:
       - run: npm run build:accounts
         working-directory: website
       - run: node deploy/cloudfront/check-csp.mjs website/dist/accounts/index.html
+      - if: matrix.site == 'pages'
+        run: |
+          PAGES_TEST_GATEWAY=https://localhost:8443 npm run build:pages
+          node ../deploy/cloudfront/check-csp.mjs dist/pages/index.html
+          echo "ACCOUNTS_TEST_PAGES=1" >> "$GITHUB_ENV"
+        working-directory: website
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -160,7 +169,9 @@ jobs:
           echo "PG_BIN=$(ls -d /usr/lib/postgresql/*/bin | sort -V | tail -1)" >> "$GITHUB_ENV"
       - name: Start the staging harness (stub data relays)
         run: |
-          python tests/accounts/staging_harness.py --nginx "$(command -v nginx)" --postgres-bin "$PG_BIN" \
+          pages=()
+          if [ -n "${ACCOUNTS_TEST_PAGES:-}" ]; then pages=(--pages website/dist/pages); fi
+          python tests/accounts/staging_harness.py "${pages[@]}" --nginx "$(command -v nginx)" --postgres-bin "$PG_BIN" \
             --site website/dist/accounts --directory "$RUNNER_TEMP/staging" --relay stub > "$RUNNER_TEMP/staging.log" 2>&1 &
           echo "HARNESS=$!" >> "$GITHUB_ENV"
           for i in $(seq 1 60); do
@@ -171,7 +182,12 @@ jobs:
       - name: Browser flow
         env:
           ACCOUNTS_STAGING_URL: https://localhost:8443
-        run: pytest tests/accounts/test_staging_flow.py -v
+        run: |
+          if [ -n "${ACCOUNTS_TEST_PAGES:-}" ]; then
+            pytest tests/accounts/test_staging_flow.py -k pages_cross_site -v
+          else
+            pytest tests/accounts/test_staging_flow.py -k "not pages_cross_site" -v
+          fi
       - name: Stop the harness
         if: always()
         run: |
@@ -181,7 +197,7 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: staging-harness-logs
+          name: staging-harness-logs-${{ matrix.site }}
           path: |
             ${{ runner.temp }}/staging.log
             ${{ runner.temp }}/staging/*.log

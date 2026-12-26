@@ -6,6 +6,8 @@
   "scripts": {
     "dev": "vite --host 127.0.0.1 --port 8771",
     "build": "tsc --noEmit && node scripts/build.mjs",
+    "check:pages": "node scripts/pages.mjs",
+    "build:pages": "tsc --noEmit && vite build --mode pages --outDir dist/pages --emptyOutDir",
     "build:accounts": "tsc --noEmit && vite build --mode accounts --outDir dist/accounts --emptyOutDir",
     "test": "node --test tests/*.test.ts",
     "check-build": "node scripts/check-build.mjs"

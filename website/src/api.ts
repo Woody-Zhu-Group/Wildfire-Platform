@@ -1,3 +1,4 @@
+import { credentials, gateway } from "./access/site.ts"
 import { configFor, filterError, groupNames, unavailableReason, utilityCode, UTILITIES, recordsFromFeatures, type Bucket, type DatasetId, type Filters, type GroupBy, type Interval, type LayerResponse, type Boundary } from './data.ts';
 import type { AgentAnswer, AgentStreamEvent } from './agentContracts.ts';
 import { readSummary, type SummaryResponse } from './stats.ts';
@@ -7,10 +8,10 @@ import { validateRiskSurface, type RiskSurface } from './riskSurface.ts';
 import { MetricsUnavailableError, validateModelMetrics, type ModelMetrics } from './modelMetrics.ts';
 export type { AgentAnswer, AgentStreamEvent } from './agentContracts.ts';
 
-export const VISUALIZATION_URL = (import.meta.env?.VITE_VISUALIZATION_URL || 'https://d3t70p3if3twy3.cloudfront.net/api/visualization').replace(/\/+$/, '');
-export const AGENT_URL = (import.meta.env?.VITE_AGENT_URL || 'https://d3t70p3if3twy3.cloudfront.net/api/agent').replace(/\/+$/, '');
-export const DATA_QUERY_URL = (import.meta.env?.VITE_DATA_QUERY_URL || 'https://d3t70p3if3twy3.cloudfront.net/api/data-query').replace(/\/+$/, '');
-export const RISK_URL = (import.meta.env?.VITE_RISK_URL || 'https://d3t70p3if3twy3.cloudfront.net/api/risk-forecasting').replace(/\/+$/, '');
+export const VISUALIZATION_URL = gateway ? gateway + "/api/visualization" : (import.meta.env?.VITE_VISUALIZATION_URL || 'https://d3t70p3if3twy3.cloudfront.net/api/visualization').replace(/\/+$/, '');
+export const AGENT_URL = gateway ? gateway + "/api/agent" : (import.meta.env?.VITE_AGENT_URL || 'https://d3t70p3if3twy3.cloudfront.net/api/agent').replace(/\/+$/, '');
+export const DATA_QUERY_URL = gateway ? gateway + "/api/data-query" : (import.meta.env?.VITE_DATA_QUERY_URL || 'https://d3t70p3if3twy3.cloudfront.net/api/data-query').replace(/\/+$/, '');
+export const RISK_URL = gateway ? gateway + "/api/risk-forecasting" : (import.meta.env?.VITE_RISK_URL || 'https://d3t70p3if3twy3.cloudfront.net/api/risk-forecasting').replace(/\/+$/, '');
 const cache = new Map<string, { at: number; promise: Promise<unknown> }>();
 export function clearDataCache() { cache.clear(); }
 // Behind the accounts gateway (VITE_ACCOUNTS=on) a write needs the session's CSRF
@@ -25,7 +26,7 @@ export async function getJSON<T>(url: string, timeoutMs = 25_000): Promise<T> {
   const found = cache.get(url);
   if (found && Date.now() - found.at < 300_000) return found.promise as Promise<T>;
   const promise = (async () => {
-    const response = await fetch(url, { headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(timeoutMs) });
+    const response = await fetch(url, { credentials, headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(timeoutMs) });
     if (!response.ok) { guardSession(response.status); throw new Error(`Data service returned HTTP ${response.status}. Please retry.`); }
     return await response.json() as T;
   })();
@@ -134,7 +135,7 @@ export async function getRiskSurface(date: string): Promise<RiskSurface> {
 }
 // Not cached through getJSON: a 503 carries the risk service's reason, which the card shows.
 export async function getModelMetrics(): Promise<ModelMetrics> {
-  const response = await fetch(`${RISK_URL}/metrics`, { headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(25_000) });
+  const response = await fetch(`${RISK_URL}/metrics`, { credentials, headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(25_000) });
   if (response.status === 503) {
     let detail = '';
     try { const body = await response.json() as {detail?: unknown}; detail = typeof body?.detail === 'string' ? body.detail : ''; } catch { /* no JSON body */ }
@@ -189,7 +190,7 @@ export function parseSSE(frame: string): { event: string; data: unknown } | null
 export async function askAgent(question: string, signal: AbortSignal, onProgress: (text: string) => void, onEvent?: (event: AgentStreamEvent) => void): Promise<AgentAnswer> {
   const headers: Record<string, string> = { 'Content-Type': 'application/json', Accept: 'text/event-stream' };
   if (csrfToken) headers['X-CSRF-Token'] = csrfToken;
-  const response = await fetch(`${AGENT_URL}/ask/stream`, { method: 'POST', headers, body: JSON.stringify({ question }), signal });
+  const response = await fetch(`${AGENT_URL}/ask/stream`, { method: 'POST', credentials, headers, body: JSON.stringify({ question }), signal });
   if (!response.ok) guardSession(response.status);
   if (!response.ok || !response.body) throw new Error(`Agent unavailable (HTTP ${response.status}). You can still use the data panels.`);
   const reader = response.body.getReader();

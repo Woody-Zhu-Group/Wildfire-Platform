@@ -3,6 +3,7 @@
 // never writes to docs/. Run by the website tests (tests/build-freshness.test.ts)
 // and by `npm run check-build`.
 import { build } from 'vite';
+import { publicationMode } from './pages.mjs';
 import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, relative, resolve } from 'node:path';
@@ -29,7 +30,7 @@ const normalize = bytes => Buffer.from(bytes.toString('latin1').replaceAll('\r\n
 export async function buildDifferences() {
   const temporary = await mkdtemp(resolve(tmpdir(), 'wildfire-website-check-'));
   try {
-    await build({ root, logLevel: 'silent', build: { outDir: temporary, assetsDir: 'assets/workspace', emptyOutDir: true } });
+    await build({ root, mode: publicationMode(), logLevel: 'silent', build: { outDir: temporary, assetsDir: 'assets/workspace', emptyOutDir: true } });
     const built = ['index.html', ...(await files(resolve(temporary, 'assets/workspace'))).map(name => `assets/workspace/${name}`)];
     const committed = ['index.html', ...(await files(resolve(docs, 'assets/workspace'))).map(name => `assets/workspace/${name}`)];
     const problems = [];

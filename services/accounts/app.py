@@ -32,6 +32,8 @@ from services.accounts.schemas import (
     Claim,
     Decision,
     Invite,
+    PagesCallback,
+    PagesLogin,
     UserPatch,
 )
 from services.accounts.security import (
@@ -47,6 +49,28 @@ from services.accounts.security import (
     token,
 )
 from services.accounts.store import Store
+
+PAGES_FLOW = "__Host-wildfire_pages_flow"
+PAGES_SESSION = "__Host-wildfire_pages_session"
+
+
+def from_pages(request: Request) -> bool:
+    origin = request.app.state.settings.pages_origin
+    return bool(origin and request.headers.get("Origin") == origin)
+
+
+def session_token(request: Request) -> str | None:
+    return request.cookies.get(PAGES_SESSION if from_pages(request) else SESSION_COOKIE)
+
+
+def write_origin(request: Request) -> str:
+    settings = request.app.state.settings
+    return settings.pages_origin if from_pages(request) else settings.public_origin
+
+
+def pages_cookie(response: Response, name: str, raw: str, age: int) -> None:
+    # Python <3.14 SimpleCookie cannot serialize Partitioned. Values are server-generated.
+    response.headers.append("Set-Cookie", f"{name}={raw}; Path=/; Max-Age={age}; Secure; HttpOnly; SameSite=None; Partitioned")
 
 
 class FlowLimit:
@@ -127,13 +151,13 @@ def create_app(settings: Settings | None = None, store=None, identity=None, mail
     application.add_exception_handler(PoolTimeout, database_error)
 
     def current_user(request: Request) -> dict:
-        raw = request.cookies.get(SESSION_COOKIE)
+        raw = session_token(request)
         if not raw:
             raise AccountError(401, "sign_in_required", "Please sign in.")
         user = request.app.state.store.authenticate(raw)
         if request.method not in SAFE_METHODS:
             cfg = request.app.state.settings
-            check_write(cfg.secret, raw, request.headers.get("X-CSRF-Token"), request.headers.get("Origin"), cfg.public_origin)
+            check_write(cfg.secret, raw, request.headers.get("X-CSRF-Token"), request.headers.get("Origin"), write_origin(request))
         return user
 
     def administrator(user: dict = Depends(current_user)) -> dict:
@@ -175,16 +199,59 @@ def create_app(settings: Settings | None = None, store=None, identity=None, mail
                     raise
                 # Expired optional invitation context must not block normal login.
                 invitation = None
+        return begin_flow(state, destination, invitation, pages=False)
+
+    def begin_flow(state, destination: str, invitation: dict | None, *, pages: bool) -> Response:
         raw, browser, nonce, verifier = token(), token(), token(), token()
+        if pages:
+            raw = "pages." + raw
         payload = {"nonce": nonce, "verifier": verifier, "return_to": destination, "invitation": invitation}
         state.store.save_flow("login", raw, browser, state.cipher.seal(payload))
-        response = RedirectResponse(state.identity.authorize_url(raw, nonce, verifier), status_code=302)
+        url = state.identity.authorize_url(raw, nonce, verifier)
+        if pages:
+            response = JSONResponse({"login_url": url})
+            pages_cookie(response, PAGES_FLOW, browser, state.settings.flow_seconds)
+            return response
+        response = RedirectResponse(url, status_code=302)
         set_cookie(response, FLOW_COOKIE, browser, state.settings.flow_seconds)
         clear_cookie(response, INVITE_COOKIE)
         return response
 
+    def require_pages(request: Request) -> None:
+        if not from_pages(request):
+            raise AccountError(403, "origin_required", "Please sign in on the website.")
+
+    @application.post("/api/auth/pages/start", dependencies=[Depends(require_pages)])
+    def pages_start(request: Request, body: PagesLogin):
+        context = request.app.state
+        context.limiter.check(request.client.host if request.client else "unknown")
+        destination = return_path(body.return_to)
+        invitation = None
+        if body.invitation:
+            row = context.store.claim_invite(body.invitation)
+            invitation = {"id": str(row["id"]), "token_hash": row["token_hash"]}
+        return begin_flow(context, destination, invitation, pages=True)
+
+    @application.post("/api/auth/pages/finish", dependencies=[Depends(require_pages)])
+    async def pages_finish(request: Request, body: PagesCallback):
+        payload = request.app.state.cipher.open(body.ticket)
+        if not payload.get("pages_state", "").startswith("pages.") or not payload.get("code"):
+            raise AccountError(401, "invalid_login_flow", "Please start signing in again.")
+        return await finish_login(request, payload["pages_state"], payload["code"], pages=True)
+
     @application.get("/auth/callback")
     async def callback(request: Request, state: str | None = None, code: str | None = None, error: str | None = None):
+        # Only a fetch from the Pages top-level site has its partitioned browser
+        # cookie. Relay the sealed response there, then consume the original
+        # one-use, browser-bound flow before exchanging the authorization code.
+        context = request.app.state
+        if context.settings.pages_url and state and state.startswith("pages."):
+            if error or not code or len(state) > 200 or len(code) > 4096:
+                target = context.settings.site_link("/sign-in-error") + "&code=identity_provider_error"
+            else:
+                ticket = context.cipher.seal({"pages_state": state, "code": code})
+                target = context.settings.pages_url + "#ticket=" + ticket
+            return RedirectResponse(target, status_code=302)
         # The identity provider sends `error` instead of `code` when it did not sign the person in.
         if error or not state or not code:
             return sign_in_failed(request, "identity_provider_error")
@@ -197,9 +264,9 @@ def create_app(settings: Settings | None = None, store=None, identity=None, mail
         except (psycopg.Error, PoolTimeout):
             return sign_in_failed(request, "accounts_unavailable")
 
-    async def finish_login(request: Request, state: str, code: str) -> RedirectResponse:
+    async def finish_login(request: Request, state: str, code: str, *, pages: bool = False) -> Response:
         context = request.app.state
-        browser = request.cookies.get(FLOW_COOKIE)
+        browser = request.cookies.get(PAGES_FLOW if pages else FLOW_COOKIE)
         if not browser:
             raise AccountError(401, "invalid_login_flow", "Please start signing in again.")
         flow = context.cipher.open(await run_in_threadpool(context.store.take_flow, "login", state, browser))
@@ -209,7 +276,7 @@ def create_app(settings: Settings | None = None, store=None, identity=None, mail
         user = await run_in_threadpool(context.store.create_session,
             verified, raw, UUID(invitation["id"]) if invitation else None,
             invitation["token_hash"] if invitation else None,
-            previous_token=request.cookies.get(SESSION_COOKIE),
+            previous_token=request.cookies.get(PAGES_SESSION if pages else SESSION_COOKIE),
         )
         if invitation and user["status"] != "suspended":
             destination = "/invite"
@@ -217,6 +284,11 @@ def create_app(settings: Settings | None = None, store=None, identity=None, mail
             destination = flow["return_to"]
         else:
             destination = "/access-status"
+        if pages:
+            response = JSONResponse({"destination": destination})
+            pages_cookie(response, PAGES_SESSION, raw, context.settings.session_seconds)
+            pages_cookie(response, PAGES_FLOW, "", 0)
+            return response
         response = RedirectResponse(context.settings.public_origin + destination, status_code=302)
         set_cookie(response, SESSION_COOKIE, raw, context.settings.session_seconds)
         clear_cookie(response, FLOW_COOKIE)
@@ -226,19 +298,23 @@ def create_app(settings: Settings | None = None, store=None, identity=None, mail
     def me(request: Request, user: dict = Depends(current_user)):
         return {
             "user": public_user(user), "application": request.app.state.store.application(user["id"]),
-            "csrf_token": csrf(request.app.state.settings.secret, request.cookies[SESSION_COOKIE]),
+            "csrf_token": csrf(request.app.state.settings.secret, session_token(request)),
         }
 
     @application.post("/auth/logout", status_code=204)
     def logout(request: Request):
         cfg = request.app.state.settings
-        raw = request.cookies.get(SESSION_COOKIE)
+        raw = session_token(request)
         if raw:
-            check_write(cfg.secret, raw, request.headers.get("X-CSRF-Token"), request.headers.get("Origin"), cfg.public_origin)
+            check_write(cfg.secret, raw, request.headers.get("X-CSRF-Token"), request.headers.get("Origin"), write_origin(request))
             request.app.state.store.logout(raw)
-        elif request.headers.get("Origin") != cfg.public_origin:
+        elif request.headers.get("Origin") != write_origin(request):
             raise AccountError(403, "origin_required", "Open this action on the website.")
         response = Response(status_code=204)
+        if from_pages(request):
+            pages_cookie(response, PAGES_SESSION, "", 0)
+            pages_cookie(response, PAGES_FLOW, "", 0)
+            return response
         clear_cookie(response, SESSION_COOKIE)
         clear_cookie(response, FLOW_COOKIE)
         clear_cookie(response, INVITE_COOKIE)
@@ -356,7 +432,7 @@ def create_app(settings: Settings | None = None, store=None, identity=None, mail
             raise AccountError(403, "invalid_gateway_request", "The request could not be verified.")
         if method not in SAFE_METHODS:
             cfg = request.app.state.settings
-            check_write(cfg.secret, request.cookies[SESSION_COOKIE], request.headers.get("X-CSRF-Token"), request.headers.get("Origin"), cfg.public_origin)
+            check_write(cfg.secret, session_token(request), request.headers.get("X-CSRF-Token"), request.headers.get("Origin"), write_origin(request))
         return Response(status_code=204, headers={"X-Account-User-Id": str(user["id"])})
 
     return application
