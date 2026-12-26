@@ -3,8 +3,7 @@
 For the signed-in GitHub Pages site, see the [Pages rollout](deploy/PAGES_ACCOUNTS.md).
 GitHub serves the static frontend. The [AWS gateway](deploy/nginx/ACCOUNTS_GATEWAY.md)
 and [accounts service](services/accounts/README.md) enforce access. The tracked
-[publication setting](website/pages.json) keeps the current anonymous build in
-place until the authenticated gateway passes its cross-site checks. The
+[publication setting](website/pages.json) selects the signed-in build. The
 [same-origin deployment](deploy/cloudfront/README.md) remains available during
 the transition.
 
