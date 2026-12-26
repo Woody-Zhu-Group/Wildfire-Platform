@@ -379,6 +379,10 @@ def test_pages_cross_site(browser, base):
     member_ctx, member = person(browser, base)
     guest_ctx, guest = person(browser, base)
     captures = os.getenv("ACCOUNTS_TEST_SCREENSHOTS")
+    # Inspect the browser's real tile request without contacting OSM from CI.
+    tiles = "https://tile.openstreetmap.org/**"
+    for page in (admin, member, guest):
+        page.route(tiles, lambda route: route.fulfill(status=204))
 
     def capture(page, name):
         if captures:
@@ -414,8 +418,11 @@ def test_pages_cross_site(browser, base):
         admin.get_by_role("dialog").get_by_role("button", name="Approve").click()
         expect(admin.get_by_role("status")).to_contain_text("Approved pages-member@example.org")
         assert mail_to(admin, "pages-member@example.org")[-1]["link"] == site + "?view=access-status"
-        with member.expect_response(lambda r: r.url.startswith(base + "/api/visualization/") and r.status == 200):
+        with member.expect_request(tiles) as tile, member.expect_response(
+            lambda r: r.url.startswith(base + "/api/visualization/") and r.status == 200
+        ):
             member.reload()
+        assert tile.value.headers.get("referer") == f"https://{urlsplit(site).netloc}/"
         expect(member).to_have_url(site + "?view=workspace")
         member.get_by_label("Ask a question").fill("How many CPUC ignitions in 2024?")
         member.get_by_label("Ask a question").press("Enter")

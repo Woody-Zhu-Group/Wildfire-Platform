@@ -26,9 +26,10 @@ export default defineConfig(({ mode }) => {
     plugins: [react(), tailwindcss(), ...(pages ? [{
       name: 'pages-security',
       transformIndexHtml(html: string) {
+        // OSM requires a Referer. Share the HTTPS origin without the route or query.
         return html.replace('<head>', `<head>
     <meta http-equiv="Content-Security-Policy" content="${headers}" />
-    <meta name="referrer" content="no-referrer" />`);
+    <meta name="referrer" content="strict-origin" />`);
       },
     }] : [])],
   };
